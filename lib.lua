@@ -2214,15 +2214,6 @@ function lib.window(o)
 	spot("ui_logo_pos", opener)
 	spot("ui_pos", root)
 
-	me.items.ui_win = {
-		get = function() return me.sized and { x = me.size.X, y = me.size.Y } or nil end,
-		set = function(p)
-			if type(p) ~= "table" or not num(p.x) or not num(p.y) then return end
-			me.sized, me.size = true, v2(math.max(p.x, 300), math.max(p.y, 220))
-			fit()
-		end,
-	}
-
 	local grip = mk("TextButton", { Size = UDim2.fromOffset(18, 18), Position = ud2(1, -18, 1, -18), ZIndex = 3 }, root)
 	crisp(grip, 2, 16, "dim")
 
