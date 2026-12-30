@@ -93,7 +93,7 @@ local stack, pics, keep, urls = {}, {}, {}, {}
 local moved, floats = {}, {}
 local slow, quick = 0.18, 0.09
 local gui, root, scale, opener, store, drag, wait_key, menu, win, open, loop, edit
-local k, cell = 1, 32
+local k, cell, zoom = 1, 32, 1
 local cap, body = 26, 55
 
 local function tint(o, prop, key, t)
@@ -493,6 +493,7 @@ local function fit()
 		k = math.clamp(math.min(s.X / 1920, s.Y / 1080), 1, 2.5)
 	end
 
+	k = math.min(k * zoom, math.max(k, math.min(s.X / 300, s.Y / 240)))
 	scale.Scale = k
 
 	local want = (t or k > 1.3) and 64 or 32
@@ -504,6 +505,7 @@ local function fit()
 	local a, mx, my = area(), 1, 1
 	if t and not win.sized then
 		if a.X > a.Y then mx, my = 0.76, 0.84 else mx, my = 0.92, 0.6 end
+		mx, my = math.min(mx * zoom, 1), math.min(my * zoom, 1)
 	end
 
 	local w, h = math.min(win.size.X, a.X * mx - 12 * mx // 1), math.min(win.size.Y, a.Y * my - 12 * my // 1)
@@ -523,6 +525,18 @@ local function fit()
 	win.keys.fit()
 	helper()
 	for _, b in binds do b.sync() end
+end
+
+local function rescale(z)
+	local was = k
+	zoom = z
+	fit()
+
+	for _, o in { root, opener, unpack(floats) } do
+		if o == opener or moved[o] then
+			place(o, o.Position.X.Offset * was / k, o.Position.Y.Offset * was / k, true)
+		end
+	end
 end
 
 local function arrange()
@@ -1750,6 +1764,10 @@ local function setup()
 			helper()
 		end })
 		m.color({ text = "Accent", def = theme.main, flag = "ui_accent", call = win.accent })
+		m.drop({ text = "Size", list = { "75%", "90%", "100%", "110%", "125%", "150%" }, def = "100%", flag = "ui_size", call = function(v)
+			win.zoom(tonumber(v:match("%d+")) / 100)
+		end })
+		m.toggle({ text = "Drop shadow", def = true, flag = "ui_shadow", bind = false, call = win.shadow })
 		m.toggle({ text = "Mascot", flag = "ui_mascot", bind = false, call = win.mascot })
 
 		local w = m.toggle({ text = "Watermark", def = true, bind = false, flag = "ui_mark", call = win.mark.show })
@@ -1814,7 +1832,7 @@ function lib.window(o)
 	local id = "ui:" .. folder
 	if type(env[id]) == "function" then pcall(env[id]) end
 
-	open, edit = nil, false
+	open, edit, zoom = nil, false, 1
 	menu = keyname(o.key or Enum.KeyCode.LeftAlt) or "LeftAlt"
 	setfont(o.font)
 	theme.main = o.accent or theme.main
@@ -1845,6 +1863,33 @@ function lib.window(o)
 	local back = mk("Frame", { Size = ud2(1, 0, 1, -body), Position = UDim2.fromOffset(0, body), BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 0 }, root)
 	local pet = mk("ImageLabel", { Name = "mascot", AnchorPoint = v2(1, 1), Position = ud2(1, -14, 0, 1), Visible = false }, root)
 	local cute, url = false, nil
+	local lit, shade = true, nil
+
+	pcall(function()
+		shade = Instance.new("UIShadow")
+		shade.BlurRadius = ud(0, 28)
+		shade.Offset = UDim2.fromOffset(0, 8)
+		shade.Transparency = 0.45
+		shade.Parent = root
+	end)
+
+	function me.shadow(v)
+		if dead or not shade or lit == v then return end
+		lit, shade.Enabled = v, true
+
+		local t = tws:Create(shade, TweenInfo.new(slow), { Transparency = v and 0.45 or 1 })
+		t.Completed:Connect(function() shade.Enabled = lit end)
+		t:Play()
+	end
+
+	function me.zoom(z)
+		if type(z) ~= "number" or z ~= z then return end
+		z = math.clamp(z, 0.5, 2)
+
+		task.delay(top() and slow or 0, function()
+			if not dead and z ~= zoom then rescale(z) end
+		end)
+	end
 
 	function me.seat(now)
 		local a, w, h = area(), root.Size.X.Offset, root.Size.Y.Offset
