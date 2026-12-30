@@ -18,7 +18,13 @@ local theme = {
 	soft = rgb(186, 190, 198),
 	dim = rgb(145, 150, 160),
 	main = rgb(86, 149, 255),
+	ink = rgb(255, 255, 255),
 }
+
+local function hue(c)
+	theme.main = c
+	theme.ink = c.R * 0.3 + c.G * 0.59 + c.B * 0.11 > 0.66 and theme.bg or rgb(255, 255, 255)
+end
 
 local fonts = { "Ubuntu", "Roboto", "Roboto Condensed", "Montserrat", "Nunito", "Source Sans Pro", "Arimo", "Jura" }
 
@@ -1090,22 +1096,40 @@ function group(page, box, title, to)
 
 	function g.toggle(o)
 		local r = row(22, "TextButton")
-		local mark = mk("Frame", { Size = UDim2.fromOffset(14, 14), Position = ud2(0, 0, 0.5, -7), BackgroundColor3 = "field" }, r)
-		local txt = mk("TextLabel", { Text = o.text, TextColor3 = "dim", Size = ud2(1, -22, 1, 0), Position = UDim2.fromOffset(22, 0) }, r)
+		local mark = mk("Frame", { Size = UDim2.fromOffset(16, 16), Position = ud2(0, 1, 0.5, -8), BackgroundColor3 = "field" }, r)
+		local txt = mk("TextLabel", { Text = o.text, TextColor3 = "dim", Size = ud2(1, -25, 1, 0), Position = UDim2.fromOffset(25, 0) }, r)
 		local edge = mk("UIStroke", {}, mark)
-		local b
-		round(mark)
+		local ticks, b, over = {}, nil, nil
+		round(mark, 4)
+
+		for i = 1, 2 do
+			ticks[i] = icon(mark, "tick", 18, "ink", ud2(0.5, 0, 0.5, i - 1))
+			ticks[i].ImageTransparency = 1
+		end
+
+		local function paint(x)
+			tint(mark, "BackgroundColor3", x and "main" or "field", 0.14)
+			tint(edge, "Color", x and "main" or over and "dim" or "line", 0.14)
+			tint(txt, "TextColor3", x and "text" or over and "soft" or "dim", 0.14)
+			for _, t in ticks do tws:Create(t, TweenInfo.new(0.14), { ImageTransparency = x and 0 or 1 }):Play() end
+		end
 
 		local it = item(o, function(x)
 			if type(x) == "boolean" then return x end
 		end, function(x)
-			tint(mark, "BackgroundColor3", x and "main" or "field", 0.12)
-			tint(edge, "Color", x and "main" or "line", 0.12)
-			tint(txt, "TextColor3", x and "text" or "dim", 0.12)
+			paint(x)
 			if b then b.mark(x) end
 		end, r)
 
 		local function flip() it.set(not it.get()) end
+
+		local function hover(v)
+			over = v and not touch()
+			paint(it.get())
+		end
+
+		r.MouseEnter:Connect(function() hover(true) end)
+		r.MouseLeave:Connect(function() hover(false) end)
 
 		it.set(o.def == true, true)
 
@@ -1970,8 +1994,8 @@ function lib.window(o)
 	open, edit, zoom = nil, false, 1
 	menu = keyname(o.key or Enum.KeyCode.LeftAlt) or "LeftAlt"
 	setfont(o.font)
-	local hue, font = theme.main, face
-	theme.main = o.accent or hue
+	local old, font = theme.main, face
+	hue(o.accent or old)
 	win = { flags = {}, items = {}, folder = folder, size = o.size or v2(670, 490) }
 
 	setup()
@@ -2613,10 +2637,10 @@ function lib.window(o)
 	end
 
 	function me.accent(c)
-		theme.main = c
+		hue(c)
 		for x, props in painted do
 			for p, key in props do
-				if key == "main" then x[p] = c end
+				if key == "main" or key == "ink" then x[p] = theme[key] end
 			end
 		end
 	end
@@ -2647,7 +2671,7 @@ function lib.window(o)
 		wait_key, win, open, edit = nil, nil, nil, false
 		for _, t in { painted, conns, binds, pages, notes, glide, pics, keep, moved, floats, spots, finds } do table.clear(t) end
 		if env[id] == me.kill then env[id] = nil end
-		theme.main = hue
+		hue(old)
 		setfont(font)
 
 		if now == true then return end
