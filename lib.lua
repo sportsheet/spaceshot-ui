@@ -509,6 +509,7 @@ local function show(v)
 	root.Interactable = v
 	for _, f in floats do f.Interactable = v end
 	win.keys.draw()
+	if v then win.spin:Play() else win.spin:Pause() end
 	fade(root, v and 1 or 0)
 	helper()
 end
@@ -1996,7 +1997,7 @@ function lib.window(o)
 	mk("UIStroke", {}, root)
 	mk("TextButton", { Modal = true, Size = ud2(), BackgroundTransparency = 1 }, root)
 
-	local back = mk("Frame", { Size = ud2(1, 0, 1, -body), Position = UDim2.fromOffset(0, body), BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 0 }, root)
+	local back = mk("CanvasGroup", { Size = ud2(1, 0, 1, -body), Position = UDim2.fromOffset(0, body), BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 0 }, root)
 	local pet = mk("ImageLabel", { Name = "mascot", AnchorPoint = v2(1, 1), Position = ud2(1, -14, 0, 1), Visible = false }, root)
 	local cute, url = false, nil
 	local lit, shade = true, nil
@@ -2063,6 +2064,9 @@ function lib.window(o)
 		ImageTransparency = 0.91,
 		AnchorPoint = v2(0.5, 0.5),
 	}, back)
+
+	round(back, 5)
+	me.spin = tws:Create(me.logo, TweenInfo.new(60, Enum.EasingStyle.Linear, Enum.EasingDirection.In, -1), { Rotation = 360 })
 
 	local head = mk("TextButton", { Size = ud2(1, 0, 0, cap), BackgroundColor3 = "head", BackgroundTransparency = 0 }, root)
 	round(head, 5)
