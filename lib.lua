@@ -90,7 +90,7 @@ local lib = { theme = theme, fonts = fonts, icons = names }
 local painted, conns, binds, pages = {}, {}, {}, {}
 local fades, moves, glide, solid = {}, {}, {}, {}
 local stack, pics, keep, urls = {}, {}, {}, {}
-local moved, floats = {}, {}
+local moved, floats, spots = {}, {}, {}
 local slow, quick = 0.18, 0.09
 local gui, root, scale, opener, store, drag, wait_key, menu, win, open, loop, edit
 local k, cell, zoom = 1, 32, 1
@@ -292,6 +292,7 @@ local function release()
 	if not d then return end
 
 	drag = nil
+	if win then win.keep() end
 	if d.page then d.page.ScrollingEnabled = true end
 	if d.up then d.up() end
 end
@@ -317,6 +318,37 @@ local function place(o, x, y, now)
 	glide[o](v2(math.clamp(x, 0, math.max(a.X - s.X, 0)), math.clamp(y, 0, math.max(a.Y - s.Y, 0))), now)
 end
 
+local function num(x) return type(x) == "number" and x == x and math.abs(x) < 1e5 end
+
+local function own(flag) return flag:sub(1, 3) == "ui_" end
+
+local function settle()
+	local a = area()
+	if a.X < 50 then return end
+
+	for o, p in spots do
+		if p then place(o, math.round(p.x * a.X), math.round(p.y * a.Y), true) end
+	end
+end
+
+local function note(o, x, y)
+	if spots[o] == nil then return end
+	local a = area()
+	moved[o], spots[o] = true, { x = math.clamp(x / a.X, 0, 1), y = math.clamp(y / a.Y, 0, 1) }
+end
+
+local function spot(flag, o)
+	spots[o] = false
+	win.items[flag] = {
+		get = function() return spots[o] or nil end,
+		set = function(p)
+			if type(p) ~= "table" or not num(p.x) or not num(p.y) then return end
+			moved[o], spots[o] = true, { x = math.clamp(p.x, 0, 1), y = math.clamp(p.y, 0, 1) }
+			settle()
+		end,
+	}
+end
+
 local function mover(btn, o, tap)
 	local from, at, far
 
@@ -328,7 +360,10 @@ local function mover(btn, o, tap)
 		local d = (p - from) / k
 		far = far or d.Magnitude > 6
 		if far then moved[o] = true end
-		if far or not tap then place(o, at.X + d.X, at.Y + d.Y) end
+		if far or not tap then
+			place(o, at.X + d.X, at.Y + d.Y)
+			if far then note(o, at.X + d.X, at.Y + d.Y) end
+		end
 	end)
 
 	if tap then
@@ -521,22 +556,11 @@ local function fit()
 	win.seat(true)
 
 	place(opener, opener.Position.X.Offset, opener.Position.Y.Offset, true)
+	settle()
 	win.mark.fit()
 	win.keys.fit()
 	helper()
 	for _, b in binds do b.sync() end
-end
-
-local function rescale(z)
-	local was = k
-	zoom = z
-	fit()
-
-	for _, o in { root, opener, unpack(floats) } do
-		if o == opener or moved[o] then
-			place(o, o.Position.X.Offset * was / k, o.Position.Y.Offset * was / k, true)
-		end
-	end
 end
 
 local function arrange()
@@ -570,6 +594,7 @@ local function item(o, clean, draw, row)
 		v = x
 		if o.flag then w.flags[o.flag] = copy(x) end
 		draw(x)
+		if o.flag and own(o.flag) then w.keep() end
 		if not quiet then fire(o.call, copy(x)) end
 	end
 
@@ -1671,13 +1696,72 @@ local function disk(fn)
 	return a, b
 end
 
+local function raw(it)
+	if it.raw then return it.raw() end
+	return it.get()
+end
+
 local function setup()
+	local menufile, saved, base, last, busy = path("menu", ".txt"), {}, {}, nil, false
+
+	disk(function()
+		if not isfile(menufile) then return end
+		last = readfile(menufile)
+
+		local ok, t = pcall(http.JSONDecode, http, last)
+		if #last < 1e5 and ok and type(t) == "table" then saved = t end
+	end)
+
+	function win.recall()
+		for f, it in win.items do
+			if own(f) and not base[f] then
+				base[f] = http:JSONEncode({ raw(it) })
+				if saved[f] ~= nil then it.set(saved[f]) end
+			end
+		end
+	end
+
+	function win.flush()
+		if not busy or area().X < 50 then return end
+		busy = false
+
+		for f, it in win.items do
+			if base[f] then
+				local v = raw(it)
+				if http:JSONEncode({ v }) == base[f] then v = nil end
+				saved[f] = v
+			end
+		end
+
+		local text = http:JSONEncode(saved)
+		if text == last or not last and not next(saved) then return end
+
+		disk(function()
+			if not isfolder(win.folder) then makefolder(win.folder) end
+			writefile(menufile, text)
+			last = text
+		end)
+	end
+
+	function win.keep()
+		if busy then return end
+		busy = true
+
+		local w = win
+		task.delay(0.5, function()
+			if win == w then w.flush() end
+		end)
+	end
+
 	function win.save(name)
 		return disk(function()
 			local p, data = path(name), {}
 			if not p then return false, "Bad config name" end
 
-			for f, it in win.items do data[f] = it.raw and it.raw() or it.get() end
+			for f, it in win.items do
+				if not own(f) then data[f] = raw(it) end
+			end
+
 			if not isfolder(win.folder) then makefolder(win.folder) end
 			writefile(p, http:JSONEncode(data))
 			return true
@@ -1694,7 +1778,7 @@ local function setup()
 			if #raw > 1e6 or not ok or type(data) ~= "table" then return false, "Config is damaged" end
 
 			for f, x in data do
-				if win.items[f] then win.items[f].set(x) end
+				if win.items[f] and not own(f) then win.items[f].set(x) end
 			end
 
 			return true
@@ -1782,6 +1866,7 @@ local function setup()
 		m.label("Right click a function to bind it or a config for more. On a phone, press and hold.")
 		m.button({ text = "Unload", ask = true, call = win.kill })
 
+		win.recall()
 		if not files() then return c.label("Configs need an executor with file access.") end
 
 		local list, name
@@ -1835,9 +1920,11 @@ function lib.window(o)
 	open, edit, zoom = nil, false, 1
 	menu = keyname(o.key or Enum.KeyCode.LeftAlt) or "LeftAlt"
 	setfont(o.font)
-	theme.main = o.accent or theme.main
+	local hue, font = theme.main, face
+	theme.main = o.accent or hue
 	win = { flags = {}, items = {}, folder = folder, size = o.size or v2(630, 439) }
 
+	setup()
 	local me, dead, ends, tabs = win, false, {}, {}
 
 	gui = mk("ScreenGui", {
@@ -1886,9 +1973,14 @@ function lib.window(o)
 		if type(z) ~= "number" or z ~= z then return end
 		z = math.clamp(z, 0.5, 2)
 
-		task.delay(top() and slow or 0, function()
-			if not dead and z ~= zoom then rescale(z) end
-		end)
+		local function set()
+			if not dead and z ~= zoom then
+				zoom = z
+				fit()
+			end
+		end
+
+		if top() then task.delay(slow, set) else set() end
 	end
 
 	function me.seat(now)
@@ -1965,6 +2057,17 @@ function lib.window(o)
 	solid[opener] = true
 	glide[opener] = slide(opener, 0.3, function(p) opener.Position = UDim2.fromOffset(p.X, p.Y) end)
 	mover(opener, opener, function() show(not open) end)
+	spot("ui_logo_pos", opener)
+	spot("ui_pos", root)
+
+	me.items.ui_win = {
+		get = function() return me.sized and { x = me.size.X, y = me.size.Y } or nil end,
+		set = function(p)
+			if type(p) ~= "table" or not num(p.x) or not num(p.y) then return end
+			me.sized, me.size = true, v2(math.max(p.x, 300), math.max(p.y, 220))
+			fit()
+		end,
+	}
 
 	local grip = mk("TextButton", { Size = UDim2.fromOffset(18, 18), Position = ud2(1, -18, 1, -18), ZIndex = 3 }, root)
 	icon(grip, "resize", 14, "dim")
@@ -1978,18 +2081,7 @@ function lib.window(o)
 		mover(f, f)
 		table.insert(floats, f)
 
-		me.items[flag] = {
-			get = function()
-				if not moved[f] then return end
-				local a = area()
-				return { x = f.Position.X.Offset / a.X, y = f.Position.Y.Offset / a.Y }
-			end,
-			set = function(p)
-				if type(p) ~= "table" or type(p.x) ~= "number" or type(p.y) ~= "number" or p.x ~= p.x or p.y ~= p.y then return end
-				moved[f] = true
-				place(f, p.x * area().X, p.y * area().Y, true)
-			end,
-		}
+		spot(flag, f)
 
 		return f, function()
 			local x, y = f.Position.X.Offset, f.Position.Y.Offset
@@ -2155,7 +2247,8 @@ function lib.window(o)
 
 	hold(grip, function(p, first)
 		if first then
-			moved[root], me.sized = true, true
+			me.sized = true
+			if not moved[root] then note(root, root.Position.X.Offset, root.Position.Y.Offset) end
 			from, size = p, root.AbsoluteSize / k
 			return pull(size, true)
 		end
@@ -2345,6 +2438,7 @@ function lib.window(o)
 
 	function me.kill(now)
 		if dead then return end
+		me.flush()
 		dead = true
 
 		for _, b in binds do
@@ -2359,8 +2453,10 @@ function lib.window(o)
 		close()
 		release()
 		wait_key, win, open, edit = nil, nil, nil, false
-		for _, t in { painted, conns, binds, pages, notes, glide, pics, keep, moved, floats } do table.clear(t) end
+		for _, t in { painted, conns, binds, pages, notes, glide, pics, keep, moved, floats, spots } do table.clear(t) end
 		if env[id] == me.kill then env[id] = nil end
+		theme.main = hue
+		setfont(font)
 
 		if now == true then return end
 
@@ -2374,7 +2470,6 @@ function lib.window(o)
 		table.clear(solid)
 	end
 
-	setup()
 	env[id] = me.kill
 
 	local alt = false
@@ -2438,6 +2533,7 @@ function lib.window(o)
 
 	me.mark.parts({ "FPS", "Ping", "Time" })
 	fit()
+	me.recall()
 
 	task.defer(function()
 		if dead then return end
