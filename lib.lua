@@ -1966,7 +1966,7 @@ local function setup()
 		local m, c = tab.group("Menu"), tab.group("Configs", "right")
 
 		m.color({ text = "Accent", def = theme.main, flag = "ui_accent", call = win.accent })
-		m.drop({ text = "Size", list = { "75%", "90%", "100%", "110%", "125%", "150%" }, def = "100%", flag = "ui_size", call = function(v)
+		m.drop({ text = "Size", list = { "75%", "90%", "100%", "110%", "125%", "150%" }, def = math.round(zoom * 100) .. "%", flag = "ui_size", call = function(v)
 			win.zoom(tonumber(v:match("%d+")) / 100)
 		end })
 		m.toggle({ text = "Drop shadow", def = true, flag = "ui_shadow", bind = false, call = win.shadow })
@@ -2035,7 +2035,7 @@ function lib.window(o)
 	local id = "ui:" .. folder
 	if type(env[id]) == "function" then pcall(env[id]) end
 
-	open, edit, zoom = nil, false, 1
+	open, edit, zoom = nil, false, touch() and 0.75 or 1
 	menu = keyname(o.key or Enum.KeyCode.LeftAlt) or "LeftAlt"
 	setfont(o.font)
 	local old, font = theme.main, face
