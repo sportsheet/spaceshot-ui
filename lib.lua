@@ -90,7 +90,7 @@ local lib = { theme = theme, fonts = fonts, icons = names }
 local painted, conns, binds, pages = {}, {}, {}, {}
 local fades, moves, glide, solid = {}, {}, {}, {}
 local stack, pics, keep, urls = {}, {}, {}, {}
-local moved, floats, spots = {}, {}, {}
+local moved, floats, spots, finds = {}, {}, {}, {}
 local slow, quick = 0.18, 0.09
 local gui, root, scale, opener, store, drag, wait_key, menu, win, open, loop, edit
 local k, cell, zoom = 1, 32, 1
@@ -605,7 +605,7 @@ local function item(o, clean, draw, row)
 	end
 
 	if o.flag then
-		if win.items[o.flag] then error("flag already used: " .. o.flag, 4) end
+		if win.items[o.flag] then error("flag already used: " .. o.flag, 5) end
 		win.items[o.flag] = it
 	end
 
@@ -613,6 +613,40 @@ local function item(o, clean, draw, row)
 end
 
 local group
+
+local cyr = { ["Ё"] = "ё" }
+for c = 0x410, 0x42F do cyr[utf8.char(c)] = utf8.char(c + 32) end
+
+local function lower(text) return (text:lower():gsub(utf8.charpattern, cyr)) end
+
+local function reveal(row, lit)
+	local page = row:FindFirstAncestorWhichIsA("ScrollingFrame")
+	local y, h = row.AbsolutePosition.Y - page.AbsolutePosition.Y, page.AbsoluteWindowSize.Y
+
+	if y < 0 or y + row.AbsoluteSize.Y > h then
+		local to = math.clamp(page.CanvasPosition.Y + y - (h - row.AbsoluteSize.Y) / 2, 0, math.max(page.AbsoluteCanvasSize.Y - h, 0))
+		tws:Create(page, TweenInfo.new(slow), { CanvasPosition = v2(0, to) }):Play()
+	end
+
+	if not lit then return end
+
+	local f = mk("Frame", { Size = ud2(1, 8, 1, 2), Position = UDim2.fromOffset(-4, -1), BackgroundColor3 = "main", BackgroundTransparency = 0.75, ZIndex = 0, Visible = false }, row)
+	round(f)
+	fade(f, 1)
+	task.delay(0.9, function()
+		if f.Parent then fade(f, 0, function() forget(f) end) end
+	end)
+end
+
+local function visit(to, row, lit)
+	local w = win
+	to.open()
+	task.wait(0.25)
+
+	if win ~= w or not open then return end
+	reveal(row, lit)
+	return true
+end
 
 local function second(row, fn)
 	local used = false
@@ -667,7 +701,7 @@ local function menubox(at, list)
 	end
 end
 
-local function panel(at, name, right)
+local function panel(at, name, right, to)
 	local e = {}
 	local s, g, list
 
@@ -678,7 +712,12 @@ local function panel(at, name, right)
 		pad(s, 10, 8)
 		list = mk("UIListLayout", { Padding = ud(0, 4) }, s)
 		mk("TextLabel", { Text = name, FontFace = bold, Size = ud2(1, 0, 0, 20), LayoutOrder = -9 }, s)
-		g = group(s, s)
+		g = group(s, s, nil, to and {
+			path = to.path .. " / " .. name,
+			open = function()
+				if visit(to, at) then e.open() end
+			end,
+		})
 		return g
 	end
 
@@ -701,7 +740,7 @@ local function panel(at, name, right)
 	return e
 end
 
-local function extra(it, row, name, text)
+local function extra(it, row, name, text, to)
 	local e
 
 	function it.more()
@@ -721,7 +760,7 @@ local function extra(it, row, name, text)
 		btn.MouseLeave:Connect(function() tint(ic, "ImageColor3", "dim", 0.12) end)
 
 		text.Size -= UDim2.fromOffset(26, 0)
-		e = panel(btn, name, true)
+		e = panel(btn, name, true, to)
 		btn.Activated:Connect(e.open)
 		return e.body()
 	end
@@ -985,7 +1024,7 @@ local function options(s, list, o, get, tap)
 	return opts, paint
 end
 
-function group(page, box, title)
+function group(page, box, title, to)
 	if title then
 		box = mk("Frame", { Size = ud2(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = #box:GetChildren() }, box)
 		round(box, 4)
@@ -994,11 +1033,12 @@ function group(page, box, title)
 		mk("UIListLayout", { Padding = ud(0, 4) }, box)
 	end
 
-	local n, g = 0, {}
+	local n, g, last = 0, {}, nil
 
 	local function row(h, class, props)
 		n += 1
-		return mk(class or "Frame", with({ Size = ud2(1, 0, 0, h), BackgroundTransparency = 1, LayoutOrder = n }, props or {}), box)
+		last = mk(class or "Frame", with({ Size = ud2(1, 0, 0, h), BackgroundTransparency = 1, LayoutOrder = n }, props or {}), box)
+		return last
 	end
 
 	if title then row(18, "TextLabel", { Text = title, FontFace = bold }) end
@@ -1091,7 +1131,7 @@ function group(page, box, title)
 			b.mark(it.get())
 		end
 
-		extra(it, r, o.text, txt)
+		extra(it, r, o.text, txt, to)
 		return it
 	end
 
@@ -1122,7 +1162,7 @@ function group(page, box, title)
 			end
 		end)
 
-		extra(it, r, o.text, txt)
+		extra(it, r, o.text, txt, to)
 		return it
 	end
 
@@ -1324,8 +1364,8 @@ function group(page, box, title)
 			pad(q, 8, 0)
 
 			q:GetPropertyChangedSignal("Text"):Connect(function()
-				local t = q.Text:lower()
-				for n, b in opts do b.Visible = n:lower():find(t, 1, true) ~= nil end
+				local t = lower(q.Text)
+				for n, b in opts do b.Visible = lower(n):find(t, 1, true) ~= nil end
 			end)
 		end)
 
@@ -1663,6 +1703,20 @@ function group(page, box, title)
 		end)
 
 		return it
+	end
+
+	for _, kind in to and { "button", "toggle", "bind", "slider", "input", "drop", "list", "color" } or {} do
+		local make = g[kind]
+
+		g[kind] = function(o)
+			local it = make(o)
+			if o.text then
+				local name = lower(o.text)
+				table.insert(finds, { text = o.text, name = name, all = lower(`{name} {title or ""} {to.path}`), row = last, to = to })
+			end
+
+			return it
+		end
 	end
 
 	return g
@@ -2195,9 +2249,9 @@ function lib.window(o)
 	local rows, shown, only, queued = {}, false, false, false
 	pad(keys, 10, 6)
 
-	local top = mk("Frame", { Size = ud2(1, 0, 0, 20), BackgroundTransparency = 1 }, keys)
-	mk("TextLabel", { Text = "Keybinds", FontFace = bold, Size = full }, top)
-	if atlas() then icon(top, "keyboard", 16, "dim", ud2(1, -8, 0.5, 0)) end
+	local cover = mk("Frame", { Size = ud2(1, 0, 0, 20), BackgroundTransparency = 1 }, keys)
+	mk("TextLabel", { Text = "Keybinds", FontFace = bold, Size = full }, cover)
+	if atlas() then icon(cover, "keyboard", 16, "dim", ud2(1, -8, 0.5, 0)) end
 
 	local function brand(b)
 		local t = tidy(b.key)
@@ -2327,7 +2381,7 @@ function lib.window(o)
 		return b
 	end
 
-	local function sheet(parent, y, vis)
+	local function sheet(parent, y, vis, to)
 		local s = mk("ScrollingFrame", { Size = ud2(1, 0, 1, -y), Position = UDim2.fromOffset(0, y), Visible = vis }, parent)
 		pad(s, 9, 9)
 
@@ -2340,10 +2394,115 @@ function lib.window(o)
 		table.insert(pages, p)
 		columns(p, me.slim)
 
-		return s, function(title, side) return group(s, p.cols[side == "right" and 2 or 1], title) end
+		return s, function(title, side) return group(s, p.cols[side == "right" and 2 or 1], title, to) end
 	end
 
+	local function seek()
+		local list = {}
+		for _, x in finds do
+			if x.row.Visible then table.insert(list, x) end
+		end
+
+		local box, p = popup(me.find, math.min(290, area().X - 8), math.clamp(#list, 1, 8) * 24 + 34, true)
+		local s = mk("ScrollingFrame", { Size = ud2(1, 0, 1, -34), Position = UDim2.fromOffset(0, 31) }, box)
+		mk("UIListLayout", {}, s)
+		local none = mk("TextLabel", { Text = "Nothing found", TextColor3 = "dim", Size = ud2(1, 0, 0, 24), Visible = false }, s)
+		pad(none, 8, 0)
+
+		local q = mk("TextBox", { PlaceholderText = "Search", Size = ud2(1, 0, 0, 28) }, box)
+		pad(q, 8, 0)
+		local below = box.Position.Y.Offset > (me.find.AbsolutePosition.Y - gui.AbsolutePosition.Y) / k
+		local first, over
+
+		local function go(x)
+			shut()
+			task.spawn(visit, x.to, x.row, true)
+		end
+
+		local function paint()
+			for _, x in list do
+				local key = (x == first or x == over) and "text" or "dim"
+				if painted[x.tx].TextColor3 ~= key then tint(x.tx, "TextColor3", key, 0.12) end
+			end
+		end
+
+		for _, x in list do
+			local b = mk("TextButton", { Size = ud2(1, 0, 0, 24) }, s)
+			pad(b, 8, 0)
+			x.btn = b
+			x.tx = mk("TextLabel", { Text = x.text, TextColor3 = "dim", Size = ud2(0.55, -4, 1, 0) }, b)
+			mk("TextLabel", { Text = x.to.path, TextSize = 12, TextColor3 = "dim", TextXAlignment = Enum.TextXAlignment.Right, Size = ud2(0.45, 0, 1, 0), Position = UDim2.fromScale(0.55, 0) }, b)
+
+			b.MouseEnter:Connect(function()
+				over = x
+				paint()
+			end)
+
+			b.MouseLeave:Connect(function()
+				if over == x then over = nil end
+				paint()
+			end)
+
+			b.Activated:Connect(function() go(x) end)
+		end
+
+		local function sift()
+			local words, best, n = {}, math.huge, 0
+			for t in lower(q.Text):gmatch("%S+") do table.insert(words, t) end
+			first = nil
+
+			for i, x in list do
+				local rank = i
+
+				for _, t in words do
+					local at = x.name:find(t, 1, true)
+					if not at and not x.all:find(t, 1, true) then
+						rank = nil
+						break
+					end
+
+					rank += at == 1 and 0 or at and 1e4 or 1e6
+				end
+
+				n += rank and 1 or 0
+				x.btn.Visible = rank ~= nil
+				x.btn.LayoutOrder = rank or 0
+				if words[1] and rank and rank < best then first, best = x, rank end
+			end
+
+			none.Visible = #list == 0 or words[1] ~= nil and not first
+			if below then p.size(math.clamp(n, 1, 8) * 24 + 34) end
+			s.CanvasPosition = Vector2.zero
+			paint()
+		end
+
+		q:GetPropertyChangedSignal("Text"):Connect(sift)
+		q.FocusLost:Connect(function(enter)
+			if enter and first then go(first) end
+		end)
+
+		sift()
+		task.delay(slow + 0.05, function()
+			if q:IsDescendantOf(gui) and top() and q:IsDescendantOf(top().frame) then q:CaptureFocus() end
+		end)
+	end
+
+	me.find = mk("TextButton", {
+		Name = "find",
+		Text = atlas() and "" or "Find",
+		TextColor3 = "dim",
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Size = UDim2.fromOffset(32, 28),
+		Position = ud2(1, -36, 0, cap),
+	}, root)
+
+	local lens = icon(me.find, "search", 16, "dim")
+	me.find.MouseEnter:Connect(function() tint(lens, "ImageColor3", "text", 0.12) end)
+	me.find.MouseLeave:Connect(function() tint(lens, "ImageColor3", "dim", 0.12) end)
+	me.find.Activated:Connect(seek)
+
 	local bar = strip(root, cap, 28, 0)
+	bar.Size = ud2(1, -46, 0, 28)
 	local pick = picker(tabs, function(x, sel) fade(x.line, sel and 1 or 0, nil, quick) end)
 
 	function me.tab(name)
@@ -2360,11 +2519,11 @@ function lib.window(o)
 		if #tabs == 1 then pick(t) end
 
 		local subs, row, turn, add = {}, nil, nil, nil
-		local tab = { open = function() pick(t) end }
+		local tab = { path = name, open = function() pick(t) end }
 
 		function tab.group(title, side)
 			if subs[1] then return subs[1].group(title, side) end
-			if not add then add = select(2, sheet(t.page, 0, true)) end
+			if not add then add = select(2, sheet(t.page, 0, true, tab)) end
 			return add(title, side)
 		end
 
@@ -2388,20 +2547,21 @@ function lib.window(o)
 
 			round(x.btn)
 			pad(x.btn, 9, 0)
-			x.page, x.group = sheet(t.page, 30, false)
+			local sub = { path = name .. " / " .. title }
+			x.page, x.group = sheet(t.page, 30, false, sub)
 			solid[x.page] = true
 
 			x.btn.Activated:Connect(function() turn(x) end)
 			table.insert(subs, x)
 			if #subs == 1 then turn(x) end
 
-			return {
-				group = x.group,
-				open = function()
-					pick(t)
-					turn(x)
-				end,
-			}
+			sub.group = x.group
+			function sub.open()
+				pick(t)
+				turn(x)
+			end
+
+			return sub
 		end
 
 		return tab
@@ -2481,7 +2641,7 @@ function lib.window(o)
 		close()
 		release()
 		wait_key, win, open, edit = nil, nil, nil, false
-		for _, t in { painted, conns, binds, pages, notes, glide, pics, keep, moved, floats, spots } do table.clear(t) end
+		for _, t in { painted, conns, binds, pages, notes, glide, pics, keep, moved, floats, spots, finds } do table.clear(t) end
 		if env[id] == me.kill then env[id] = nil end
 		theme.main = hue
 		setfont(font)
