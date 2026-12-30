@@ -550,7 +550,7 @@ local function fit()
 	win.logo.Size = UDim2.fromOffset(d, d)
 	win.logo.Position = ud2(1, -d * 0.325, 1, -d * 0.325)
 	win.slim = w < 440
-	win.hide.Visible = not t
+	win.chip.Visible = not t
 
 	for _, p in pages do columns(p, win.slim) end
 	win.seat(true)
@@ -866,8 +866,12 @@ local function thumb(b, it, o)
 	return p
 end
 
+local function tidy(key)
+	return (key:gsub("MouseButton", "MB"):gsub("^Left(%a)", "L%1"):gsub("^Right(%a)", "R%1"):gsub("Control", "Ctrl"))
+end
+
 local function binder(row, o, fn)
-	local b = { key = "", mode = o.mode == "hold" and "hold" or "toggle", btn = false, down = false, text = o.text, fixed = o.fixed }
+	local b = { key = "", mode = o.mode == "hold" and "hold" or "toggle", btn = false, down = false, text = o.text }
 	local it
 
 	local e = panel(row, o.text)
@@ -911,7 +915,7 @@ local function binder(row, o, fn)
 		return {
 			key = keyname(x.key) or b.key,
 			mode = o.mode and (x.mode == "hold" or x.mode == "toggle") and x.mode or b.mode,
-			btn = btn and not o.fixed,
+			btn = btn,
 			x = num(x.x, b.x),
 			y = num(x.y, b.y),
 		}
@@ -925,11 +929,7 @@ local function binder(row, o, fn)
 	it.set({ key = o.def }, true)
 	e.rows = bindrows(b, it, o)
 
-	local function ask()
-		if not (o.fixed and touch()) then e.open() end
-	end
-
-	b.used = second(row, ask)
+	b.used = second(row, e.open)
 	return b, it
 end
 
@@ -1106,7 +1106,6 @@ function group(page, box, title)
 			def = o.def,
 			mode = o.mode,
 			flag = o.flag,
-			fixed = o.fixed,
 			call = o.change,
 		}, function(down, mode)
 			if not o.mode then
@@ -1843,10 +1842,6 @@ local function setup()
 	function win.settings(tab)
 		local m, c = tab.group("Menu"), tab.group("Configs", "right")
 
-		m.bind({ text = "Open / close", def = menu, flag = "ui_key", fixed = true, change = function(x)
-			menu = x.key
-			helper()
-		end })
 		m.color({ text = "Accent", def = theme.main, flag = "ui_accent", call = win.accent })
 		m.drop({ text = "Size", list = { "75%", "90%", "100%", "110%", "125%", "150%" }, def = "100%", flag = "ui_size", call = function(v)
 			win.zoom(tonumber(v:match("%d+")) / 100)
@@ -1922,7 +1917,7 @@ function lib.window(o)
 	setfont(o.font)
 	local hue, font = theme.main, face
 	theme.main = o.accent or hue
-	win = { flags = {}, items = {}, folder = folder, size = o.size or v2(630, 439) }
+	win = { flags = {}, items = {}, folder = folder, size = o.size or v2(670, 490) }
 
 	setup()
 	local me, dead, ends, tabs = win, false, {}, {}
@@ -2018,14 +2013,47 @@ function lib.window(o)
 	local head = mk("TextButton", { Size = ud2(1, 0, 0, cap), BackgroundColor3 = "head", BackgroundTransparency = 0 }, root)
 	round(head, 5)
 	mk("Frame", { Size = ud2(1, 0, 0, 6), Position = ud2(0, 0, 1, -6), BackgroundColor3 = "head", ZIndex = 0 }, head)
-	mk("TextLabel", { Text = o.title or "spaceshot.pro", FontFace = bold, TextSize = 14, Size = ud2(1, -80, 1, 0), Position = UDim2.fromOffset(12, 0) }, head)
+	mk("TextLabel", { Text = o.title or "spaceshot.pro", FontFace = bold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Center, Size = ud2(1, -180, 1, 0), Position = UDim2.fromOffset(90, 0) }, head)
 	solid[root] = true
 	glide[root] = slide(root, 0.3, function(p) root.Position = UDim2.fromOffset(p.X, p.Y) end)
 	mover(head, root)
 
-	local hide = mk("TextButton", { Text = "Hide", TextColor3 = "dim", TextXAlignment = Enum.TextXAlignment.Center, Size = UDim2.fromOffset(52, cap), Position = ud2(1, -52, 0, 0) }, head)
-	hide.Activated:Connect(function() show(false) end)
-	me.hide = hide
+	local chip = mk("TextButton", {
+		TextSize = 12,
+		TextColor3 = "soft",
+		TextXAlignment = Enum.TextXAlignment.Center,
+		BackgroundColor3 = "field",
+		BackgroundTransparency = 0,
+		AutomaticSize = Enum.AutomaticSize.X,
+		AnchorPoint = v2(1, 0.5),
+		Size = UDim2.fromOffset(0, 18),
+		Position = ud2(1, -5, 0.5, 0),
+	}, head)
+
+	round(chip)
+	pad(chip, 7, 0)
+	me.chip = chip
+
+	local function label() chip.Text = menu == "" and "Set key" or tidy(menu) end
+
+	me.items.ui_key = {
+		get = function() return menu end,
+		set = function(x)
+			x = keyname(type(x) == "table" and x.key or x)
+			if x and x ~= "" then menu = x end
+			label()
+			helper()
+			me.keep()
+		end,
+	}
+
+	chip.Activated:Connect(function()
+		close()
+		chip.Text = "Press a key"
+		wait_key = me.items.ui_key.set
+	end)
+
+	label()
 
 	mk("Frame", { Size = ud2(1, 0, 0, 1), Position = UDim2.fromOffset(0, body - 1), BackgroundColor3 = "line" }, root)
 
@@ -2172,7 +2200,7 @@ function lib.window(o)
 	if atlas() then icon(top, "keyboard", 16, "dim", ud2(1, -8, 0.5, 0)) end
 
 	local function brand(b)
-		local t = b.key:gsub("MouseButton", "MB"):gsub("^Left(%a)", "L%1"):gsub("^Right(%a)", "R%1"):gsub("Control", "Ctrl")
+		local t = tidy(b.key)
 		return b.mode == "hold" and "hold " .. t or t
 	end
 
@@ -2184,7 +2212,7 @@ function lib.window(o)
 		local n = 0
 
 		for i, b in binds do
-			local want = b.key ~= "" and not b.fixed and (not only or b.on == true)
+			local want = b.key ~= "" and (not only or b.on == true)
 			local x = rows[b]
 
 			if want and not x then
